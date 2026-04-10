@@ -1,0 +1,81 @@
+# Load required libraries 
+library(shiny)
+library(tidyverse)
+library(caret)
+library(e1071)
+library(ggplot2)
+
+# Manually load earthquake dataset from extracted CSV
+earthquake_data <- read.csv("C:/Users/Sushant Yadav/Downloads/Indian_earthquake_data.csv", stringsAsFactors = FALSE)
+
+# Data preprocessing
+earthquake_data <- earthquake_data %>%
+  filter(!is.na(Magnitude)) %>%
+  mutate(Origin_Time = gsub(" IST", "", Origin.Time),  # Remove " IST"
+         Date = as.Date(substr(Origin_Time, 1, 10), format="%Y-%m-%d"))  # Extract date part
+
+# Train a machine learning model (SVM) for magnitude prediction
+set.seed(123)
+train_index <- sample(1:nrow(earthquake_data), 0.8 * nrow(earthquake_data))
+train_data <- earthquake_data[train_index, ]
+test_data <- earthquake_data[-train_index, ]
+
+# Train model
+svm_model <- train(Magnitude ~ Latitude + Longitude + Depth, 
+                   data = train_data, 
+                   method = "svmRadial")
+
+# Shiny UI
+ui <- fluidPage(
+  titlePanel("Earthquake Prediction Tool for India"),
+  sidebarLayout(
+    sidebarPanel(
+      numericInput("lat", "Latitude:", value = 20),
+      numericInput("long", "Longitude:", value = 78),
+      numericInput("depth", "Depth (km):", value = 10),
+      actionButton("predict", "Predict Magnitude")
+    ),
+    mainPanel(
+      textOutput("prediction"),
+      plotOutput("magnitude_hist"),
+      plotOutput("location_scatter"),
+      plotOutput("time_series")
+    )
+  )
+)
+
+# Shiny Server
+server <- function(input, output) {
+  prediction_result <- eventReactive(input$predict, {
+    new_data <- data.frame(Latitude = input$lat, Longitude = input$long, Depth = input$depth)
+    predicted_magnitude <- predict(svm_model, new_data)
+    paste("Predicted Magnitude:", round(predicted_magnitude, 2))
+  })
+  
+  output$prediction <- renderText({ prediction_result() })
+  
+  # Histogram of magnitudes
+  output$magnitude_hist <- renderPlot({
+    ggplot(earthquake_data, aes(x = Magnitude)) +
+      geom_histogram(bins = 30, fill = "blue", alpha = 0.7) +
+      labs(title = "Distribution of Earthquake Magnitudes", x = "Magnitude", y = "Count")
+  })
+  
+  # Scatter plot of earthquake locations
+  output$location_scatter <- renderPlot({
+    ggplot(earthquake_data, aes(x = Longitude, y = Latitude, color = Magnitude)) +
+      geom_point() +
+      scale_color_gradient(low = "yellow", high = "red") +
+      labs(title = "Earthquake Locations", x = "Longitude", y = "Latitude", color = "Magnitude")
+  })
+  
+  # Time series plot of earthquake occurrences
+  output$time_series <- renderPlot({
+    ggplot(earthquake_data, aes(x = Date, y = Magnitude)) +
+      geom_line(color = "blue") +
+      labs(title = "Earthquake Magnitude Over Time", x = "Date", y = "Magnitude")
+  })
+}
+
+# Run the app
+shinyApp(ui = ui, server = server)
